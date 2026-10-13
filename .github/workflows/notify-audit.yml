@@ -3,7 +3,7 @@ name: "Trigger Central Audit"
 # Escucha cuando deploy.yml termina (success o failure)
 on:
   workflow_run:
-    workflows: ["Deploy Application"]
+    workflows: ["Release"]
     types:
       - completed
 
