@@ -1,9 +1,9 @@
 name: "Trigger Central Audit"
 
-# Escucha cuando deploy.yml termina (success o failure)
+# Escucha cuando Release o la simulación de Swarm terminan (sea success o failure)
 on:
   workflow_run:
-    workflows: ["Release"]
+    workflows: ["Release", "Simular Despliegue Docker Swarm"]
     types:
       - completed
 
@@ -11,12 +11,12 @@ jobs:
   notify-central-worker:
     runs-on: ubuntu-latest
     steps:
-      - name: Despachar run_id al Repo B
+      - name: Despachar run_id al Repo Auditor
         shell: bash
         run: |
-          echo "Pipeline de deploy finalizado. Despachando metadata a Repo B..."
-          
-          # Despierta a Repo B pasándole el run_id y los datos base
+          echo "Pipeline de deploy finalizado. Despachando metadata a Repo Auditor (mi-auditor-jira)..."
+
+          # Despierta a mi-auditor-jira pasándole el run_id y los datos base
           curl -X POST https://api.github.com/repos/${{ github.repository_owner }}/mi-auditor-jira/dispatches \
             -H "Authorization: Bearer ${{ secrets.DISPATCH_TOKEN }}" \
             -H "Accept: application/vnd.github+json" \
