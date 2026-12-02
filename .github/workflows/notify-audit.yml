@@ -1,39 +1,83 @@
 name: "Trigger Central Audit"
 
-# Escucha cuando Release o la simulación de Swarm terminan (sea success o failure)
+# =========================================================================================
+# OYENTE AUTOMÁTICO DE DESPLIEGUES - FALABELLA REGULADO
+# Se ejecuta automáticamente en la rama principal (main) cuando termina un pipeline de deploy.
+# Audita tanto despliegues exitosos como fallidos para trazabilidad forense regulatoria.
+# Despacha la metadata forense al Auditor Central (FTI00421) vía Webhook seguro (repository_dispatch).
+# =========================================================================================
+
 on:
   workflow_run:
-    workflows: ["Release", "Simular Despliegue Docker Swarm"]
+    workflows:
+      - "Release"
+      - "Main Pipeline"
+      - "Deploy Pipeline"
+      - "Deploy"
+      - "deploy"
+      - "pipeline"
+      - "Pipeline"
+      - "One Pipeline"
+
     types:
       - completed
+    branches:
+      - main
+      - master
+      - omni_cloud
+      - develop
 
 jobs:
   notify-central-worker:
-    runs-on: ubuntu-latest
+    name: "Notificar al Auditor Central Jira"
+    # Auditar tanto despliegues exitosos como fallidos (excluyendo cancelaciones manuales)
+    if: ${{ contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion) }}
+    runs-on: fif-default-az-ci
+    container:
+      image: hub.fif.tech/dockerhub-proxy/curlimages/curl:8.11.0
     steps:
-      - name: Despachar run_id al Repo Auditor
-        shell: bash
+      - name: "Despachar metadata a FTI00421"
+        shell: sh
         run: |
-          echo "Pipeline de deploy finalizado. Despachando metadata a Repo Auditor (mi-auditor-jira)..."
+          TOKEN="${{ secrets.DISPATCH_TOKEN || secrets.GH_AUDIT_TOKEN }}"
+          if [ -z "$TOKEN" ]; then
+            echo "::error::❌ Debes configurar el Secret 'DISPATCH_TOKEN' o 'GH_AUDIT_TOKEN' en Settings > Secrets. (Nota: 'GITHUB_TOKEN' no sirve para repository_dispatch cross-repo en la mayoría de configuraciones)."
+            exit 1
+          fi
 
-          # Despierta a mi-auditor-jira pasándole el run_id y los datos base
-          curl -X POST https://api.github.com/repos/${{ github.repository_owner }}/mi-auditor-jira/dispatches \
-            -H "Authorization: Bearer ${{ secrets.DISPATCH_TOKEN }}" \
-            -H "Accept: application/vnd.github+json" \
-            -d '{
-              "event_type": "deployment_completed",
-              "client_payload": {
+          echo "========================================================="
+          echo "📡 Capturado evento de finalización del workflow: ${{ github.event.workflow_run.name }}"
+          echo "🆔 Run ID origen: ${{ github.event.workflow_run.id }}"
+          echo "📊 Conclusión: ${{ github.event.workflow_run.conclusion }}"
+          echo "🚀 Despachando metadata forense a FTI00421..."
+          echo "========================================================="
+
+          PAYLOAD=$(cat <<EOF
+          {
+            "event_type": "deployment_completed",
+            "client_payload": {
+              "full_repo": "${{ github.event.repository.full_name }}",
+              "run_id": "${{ github.event.workflow_run.id }}",
+              "actor": "${{ github.event.workflow_run.actor.login }}",
+              "branch": "${{ github.event.workflow_run.head_branch }}",
+              "commit_sha": "${{ github.event.workflow_run.head_sha }}",
+              "conclusion": "${{ github.event.workflow_run.conclusion }}",
+              "token": "$TOKEN",
+              "meta": {
                 "repository": "${{ github.event.repository.name }}",
-                "full_repo": "${{ github.event.repository.full_name }}",
-                "run_id": "${{ github.event.workflow_run.id }}",
-                "actor": "${{ github.event.workflow_run.actor.login }}",
-                "branch": "${{ github.event.workflow_run.head_branch }}",
-                "commit_sha": "${{ github.event.workflow_run.head_sha }}",
-                "conclusion": "${{ github.event.workflow_run.conclusion }}",
                 "started_at": "${{ github.event.workflow_run.created_at }}",
                 "completed_at": "${{ github.event.workflow_run.updated_at }}",
                 "run_url": "${{ github.event.workflow_run.html_url }}"
               }
-            }'
-            
-          echo "Evento despachado exitosamente a mi-auditor-jira."
+            }
+          }
+          EOF
+          )
+
+          curl --fail-with-body -sS -X POST https://api.github.com/repos/falabella-regulado-platform/FTI00421-webhook-create-ticket-jira-automatic/dispatches \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "Content-Type: application/json" \
+            -d "$PAYLOAD"
+
+          echo "✅ Evento despachado a FTI00421 exitosamente."
